@@ -1,0 +1,326 @@
+"""
+Scientific Calculator (Tkinter)
+
+Features:
+- Basic arithmetic: + - * / %
+- Parentheses
+- Exponentiation: ^ or ** (button uses ^, code converts)
+- Trig: sin, cos, tan (degrees/radians toggle)
+- Inverse trig: asin, acos, atan
+- Log: log (base 10), ln (natural log), exp
+- sqrt, factorial, abs, pi, e
+- Reciprocal (1/x), percent (x/100)
+- Memory: M+, M-, MR, MC
+- Backspace, Clear, All Clear
+- Keyboard support (numbers, operators, Enter to evaluate, Backspace)
+- Safe evaluator (only allowed math functions/consts)
+"""
+
+import tkinter as tk
+from tkinter import ttk
+import math
+import re
+
+# ---------------------------
+# Helper: Safe evaluation
+# ---------------------------
+MODE_DEG = True  # start in degrees
+
+def safe_fact(x):
+    """Factorial that tolerates floats near integers."""
+    try:
+        n = int(round(x))
+        if abs(x - n) > 1e-9 or n < 0:
+            raise ValueError("factorial only defined for non-negative integers")
+        return math.factorial(n)
+    except Exception as e:
+        raise
+
+def _to_rad_if_needed(x):
+    return math.radians(x) if MODE_DEG else x
+
+def _from_rad_if_needed(x):
+    return math.degrees(x) if MODE_DEG else x
+
+# wrappers for trig that respect degrees toggle
+def sin(x): return math.sin(_to_rad_if_needed(x))
+def cos(x): return math.cos(_to_rad_if_needed(x))
+def tan(x): return math.tan(_to_rad_if_needed(x))
+def asin(x): return _from_rad_if_needed(math.asin(x))
+def acos(x): return _from_rad_if_needed(math.acos(x))
+def atan(x): return _from_rad_if_needed(math.atan(x))
+
+# allowed names for eval
+_ALLOWED = {
+    # math functions
+    'sin': sin, 'cos': cos, 'tan': tan,
+    'asin': asin, 'acos': acos, 'atan': atan,
+    'sqrt': math.sqrt, 'log': lambda x: math.log10(x), 'ln': math.log,
+    'exp': math.exp, 'abs': abs, 'fact': safe_fact, 'factorial': safe_fact,
+    'pi': math.pi, 'e': math.e, 'pow': pow,
+}
+
+# Preprocess expression: replace '^' with '**', convert '×' '÷' to * and /
+def preprocess(expr: str):
+    expr = expr.replace('^', '**')
+    expr = expr.replace('×', '*').replace('÷', '/')
+    # replace percent operator: "50%" -> "(50/100)"
+    # handle multiple percent usages simply by replacing number% with (number/100)
+    expr = re.sub(r'(\d+(\.\d+)?)\%', r'(\1/100)', expr)
+    # support implicit factorial notation "5!" -> "fact(5)"
+    expr = re.sub(r'(\d+(\.\d+)?)[!]', r'fact(\1)', expr)
+    return expr
+
+def safe_eval(expr: str):
+    """Evaluate expression safely using only allowed names."""
+    expr = preprocess(expr)
+    # only allow characters that are reasonable (digits, ops, letters, parentheses, dots, commas, underscores)
+    if re.search(r'[^\d\.\+\-\*\/\^\%\(\)\,\!\sA-Za-z_]', expr):
+        raise ValueError("Invalid characters in expression")
+    try:
+        # evaluate
+        return eval(expr, {"__builtins__": None}, _ALLOWED)
+    except Exception as e:
+        raise
+
+# ---------------------------
+# GUI
+# ---------------------------
+class SciCalc:
+    def __init__(self, root):
+        self.root = root
+        root.title("Scientific Calculator")
+        root.resizable(False, False)
+
+        self.memory = 0.0
+        self.mode_deg = True  # degrees by default
+        global MODE_DEG
+        MODE_DEG = self.mode_deg
+
+        # Frames
+        top_frame = ttk.Frame(root, padding=(8,8))
+        top_frame.grid(row=0, column=0)
+
+        # Display
+        self.display_var = tk.StringVar()
+        self.result_var = tk.StringVar()
+
+        display_entry = ttk.Entry(top_frame, textvariable=self.display_var, font=("Consolas", 20), justify='right', width=30)
+        display_entry.grid(row=0, column=0, columnspan=6, pady=(0,6))
+        display_entry.focus_set()
+        # small label under for result / errors
+        result_label = ttk.Label(top_frame, textvariable=self.result_var, anchor='e', width=30)
+        result_label.grid(row=1, column=0, columnspan=6, sticky='e')
+
+        # Buttons layout
+        btn_frame = ttk.Frame(root, padding=(6,0))
+        btn_frame.grid(row=1, column=0)
+
+        # button helper
+        def add_btn(text, r, c, w=1, cmd=None, style=None):
+            b = ttk.Button(btn_frame, text=text, command=(cmd if cmd else lambda t=text: self.insert(t)))
+            b.grid(row=r, column=c, columnspan=w, sticky='nsew', padx=2, pady=2)
+            return b
+
+        # Row configure
+        for i in range(8):
+            btn_frame.rowconfigure(i, weight=1)
+        for j in range(6):
+            btn_frame.columnconfigure(j, weight=1)
+
+        # Top function buttons
+        add_btn("MC", 0, 0, cmd=self.mem_clear)
+        add_btn("MR", 0, 1, cmd=self.mem_recall)
+        add_btn("M+", 0, 2, cmd=self.mem_add)
+        add_btn("M-", 0, 3, cmd=self.mem_sub)
+        add_btn("Deg", 0, 4, cmd=self.toggle_deg)
+        add_btn("Rad", 0, 5, cmd=self.toggle_rad)
+
+        # Row 1: trig & misc
+        add_btn("sin(", 1, 0)
+        add_btn("cos(", 1, 1)
+        add_btn("tan(", 1, 2)
+        add_btn("(", 1, 3)
+        add_btn(")", 1, 4)
+        add_btn("←", 1, 5, cmd=self.backspace)
+
+        # Row 2
+        add_btn("asin(", 2, 0)
+        add_btn("acos(", 2, 1)
+        add_btn("atan(", 2, 2)
+        add_btn("ln(", 2, 3)
+        add_btn("log(", 2, 4)
+        add_btn("C", 2, 5, cmd=self.clear)
+
+        # Row 3
+        add_btn("7", 3, 0)
+        add_btn("8", 3, 1)
+        add_btn("9", 3, 2)
+        add_btn("÷", 3, 3)
+        add_btn("sqrt(", 3, 4)
+        add_btn("%", 3, 5)
+
+        # Row 4
+        add_btn("4", 4, 0)
+        add_btn("5", 4, 1)
+        add_btn("6", 4, 2)
+        add_btn("×", 4, 3)
+        add_btn("^", 4, 4)
+        add_btn("1/x", 4, 5, cmd=self.reciprocal)
+
+        # Row 5
+        add_btn("1", 5, 0)
+        add_btn("2", 5, 1)
+        add_btn("3", 5, 2)
+        add_btn("-", 5, 3)
+        add_btn("fact(", 5, 4)
+        add_btn("!", 5, 5, cmd=lambda: self.insert("!"))
+
+        # Row 6
+        add_btn("0", 6, 0)
+        add_btn(".", 6, 1)
+        add_btn("+/-", 6, 2, cmd=self.negate)
+        add_btn("+", 6, 3)
+        add_btn("pi", 6, 4, cmd=lambda: self.insert("pi"))
+        add_btn("e", 6, 5, cmd=lambda: self.insert("e"))
+
+        # Row 7: evaluate and extras
+        add_btn("abs(", 7, 0)
+        add_btn("exp(", 7, 1)
+        add_btn("pow(", 7, 2)
+        add_btn("ANS", 7, 3, cmd=self.use_answer)
+        add_btn("AC", 7, 4, cmd=self.all_clear)
+        add_btn("=", 7, 5, cmd=self.equal)
+
+        # keyboard binding
+        root.bind("<Return>", lambda e: self.equal())
+        root.bind("<BackSpace>", lambda e: self.backspace())
+        root.bind("<Escape>", lambda e: self.all_clear())
+        root.bind("<Key>", self.on_key)
+
+        # store last answer
+        self.last_answer = ""
+
+    # ---------------------------
+    # Input / buttons actions
+    # ---------------------------
+    def insert(self, text):
+        cur = self.display_var.get()
+        # insert at end
+        self.display_var.set(cur + text)
+        self.result_var.set("")
+
+    def clear(self):
+        self.display_var.set("")
+        self.result_var.set("")
+
+    def all_clear(self):
+        self.display_var.set("")
+        self.result_var.set("")
+        self.last_answer = ""
+
+    def backspace(self):
+        s = self.display_var.get()
+        self.display_var.set(s[:-1])
+
+    def negate(self):
+        s = self.display_var.get()
+        if not s:
+            return
+        try:
+            val = safe_eval(s)
+            self.display_var.set(str(-val))
+        except Exception:
+            # fallback: just prefix minus if not a number
+            if s.startswith("-"):
+                self.display_var.set(s[1:])
+            else:
+                self.display_var.set("-" + s)
+
+    def reciprocal(self):
+        s = self.display_var.get()
+        try:
+            val = safe_eval(s)
+            self.display_var.set(str(1.0 / val))
+        except Exception as e:
+            self.result_var.set("Error")
+
+    # memory functions
+    def mem_clear(self):
+        self.memory = 0.0
+        self.result_var.set("MC")
+
+    def mem_recall(self):
+        self.display_var.set(self.display_var.get() + str(self.memory))
+
+    def mem_add(self):
+        try:
+            val = safe_eval(self.display_var.get())
+            self.memory += float(val)
+            self.result_var.set("M+")
+        except Exception:
+            self.result_var.set("Error")
+
+    def mem_sub(self):
+        try:
+            val = safe_eval(self.display_var.get())
+            self.memory -= float(val)
+            self.result_var.set("M-")
+        except Exception:
+            self.result_var.set("Error")
+
+    def use_answer(self):
+        if self.last_answer != "":
+            self.display_var.set(self.display_var.get() + str(self.last_answer))
+
+    def toggle_deg(self):
+        self.mode_deg = True
+        self.update_mode()
+
+    def toggle_rad(self):
+        self.mode_deg = False
+        self.update_mode()
+
+    def update_mode(self):
+        global MODE_DEG
+        MODE_DEG = self.mode_deg
+        self.result_var.set("Mode: " + ("Deg" if self.mode_deg else "Rad"))
+
+    # key handler
+    def on_key(self, event):
+        # accept numbers, letters for functions, operators
+        allowed = "0123456789.+-*/%^()!eEpiPI"
+        ch = event.char
+        if ch in allowed:
+            self.insert(ch)
+        # handle Enter, Backspace handled elsewhere
+        # allow letters for functions (sin, cos...) by letting them type
+        # prevent other control keys
+        return
+
+    # evaluate
+    def equal(self):
+        expr = self.display_var.get().strip()
+        if not expr:
+            return
+        try:
+            val = safe_eval(expr)
+            # format output nicely
+            if isinstance(val, float):
+                # reduce floating rounding noise
+                out = f"{val:.12g}"
+            else:
+                out = str(val)
+            self.result_var.set(out)
+            self.last_answer = out
+            self.display_var.set("")  # clear input after showing result
+        except Exception as e:
+            self.result_var.set("Error")
+
+# ---------------------------
+# Run app
+# ---------------------------
+if __name__ == "__main__":
+    root = tk.Tk()
+    app = SciCalc(root)
+    root.mainloop()
